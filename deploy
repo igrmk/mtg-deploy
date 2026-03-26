@@ -1,0 +1,47 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+usage() {
+	cat <<-'EOF'
+		Usage: ./deploy host:port
+
+		Examples:
+		  ./deploy myserver.com:443
+	EOF
+	exit 1
+}
+
+if [ $# -ne 1 ] || ! [[ "$1" =~ ^[a-zA-Z0-9.-]+:[0-9]+$ ]]; then
+	usage
+fi
+
+server="${1%%:*}"
+port="${1##*:}"
+
+read -rsp "Secret: " secret
+echo
+
+if ! [[ "$secret" =~ ^ee[0-9a-f]{34,}$ ]]; then
+	echo "Error: secret must be an ee-prefixed hex string with an embedded domain"
+	echo "Generate with: docker run --rm nineseconds/mtg:2.2.8 generate-secret --hex <domain>"
+	exit 1
+fi
+
+echo "Pulling mtg image on $server..."
+ssh "$server" 'docker pull nineseconds/mtg:2.2.8'
+
+echo "Starting mtg on port $port..."
+# the secret is visible via docker inspect, which is fine since it's a shared proxy credential, not a private key
+# shellcheck disable=SC2087
+ssh "$server" bash -s <<-EOF
+	set -euo pipefail
+	docker rm -f mtproxy 2>/dev/null || true
+	docker run -d --name mtproxy --restart unless-stopped -p ${port}:3128 nineseconds/mtg:2.2.8 simple-run 0.0.0.0:3128 ${secret}
+	docker image prune -f >/dev/null
+EOF
+
+echo
+echo "mtg is running!"
+echo
+echo "Share this link with your users:"
+echo "https://t.me/proxy?server=${server}&port=${port}&secret=${secret}"
